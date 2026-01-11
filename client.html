@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Modal Agent Client</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
+        #chat { border: 1px solid #ccc; height: 400px; overflow-y: scroll; padding: 10px; margin-bottom: 10px; }
+        .user { color: blue; text-align: right; margin: 5px; }
+        .agent { color: green; text-align: left; margin: 5px; }
+        .viz { margin: 10px 0; border: 1px solid #eee; padding: 10px; }
+        button { padding: 10px 20px; cursor: pointer; }
+        #status { margin-left: 10px; font-weight: bold; }
+        canvas { max-width: 100%; }
+        #input-area { display: flex; gap: 10px; margin-top: 10px; }
+        #textInput { flex-grow: 1; padding: 10px; }
+    </style>
+</head>
+<body>
+    <h1>Multi-Modal Agent</h1>
+    <div>
+        <button id="startBtn">Start Voice & Agent</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <label style="margin-left: 10px;">
+            <input type="checkbox" id="muteAgent"> Mute Agent
+        </label>
+        <span id="status">Disconnected</span>
+    </div>
+    
+    <div id="chat"></div>
+
+    <div id="input-area">
+        <input type="text" id="textInput" placeholder="Type a message or speak..." disabled>
+        <button id="sendBtn" disabled>Send</button>
+    </div>
+
+    <script>
+        let ws;
+        let mediaRecorder;
+        let audioContext;
+        let recognition;
+        let isListening = false;
+        let currentAgentDiv = null;
+        let audioQueue = [];
+        let isPlayingAudio = false;
+
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusSpan = document.getElementById('status');
+        const chatDiv = document.getElementById('chat');
+        const textInput = document.getElementById('textInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const muteAgentCheckbox = document.getElementById('muteAgent');
+
+        function appendMessage(text, source) {
+            const div = document.createElement('div');
+            div.className = source;
+            div.textContent = text;
+            chatDiv.appendChild(div);
+            chatDiv.scrollTop = chatDiv.scrollHeight;
+            if (source === 'user') {
+                currentAgentDiv = null; // Reset agent buffer when user speaks
+            }
+        }
+
+        function renderChart(config) {
+            const div = document.createElement('div');
+            div.className = 'viz';
+            const canvas = document.createElement('canvas');
+            div.appendChild(canvas);
+            chatDiv.appendChild(div);
+            new Chart(canvas, config);
+            chatDiv.scrollTop = chatDiv.scrollHeight;
+        }
+
+        async function playAudio(data) {
+            if (muteAgentCheckbox.checked) return;
+            audioQueue.push(data);
+            processAudioQueue();
+        }
+
+        async function processAudioQueue() {
+            if (isPlayingAudio || audioQueue.length === 0) return;
+            
+            isPlayingAudio = true;
+            const data = audioQueue.shift();
+
+            if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            try {
+                const audioBuffer = await audioContext.decodeAudioData(data);
+                const source = audioContext.createBufferSource();
+                source.buffer = audioBuffer;
+                source.connect(audioContext.destination);
+                
+                source.onended = () => {
+                    isPlayingAudio = false;
+                    processAudioQueue();
+                };
+
+                source.start(0);
+            } catch (e) {
+                console.error("Error decoding audio", e);
+                isPlayingAudio = false;
+                processAudioQueue();
+            }
+        }
+
+        function sendText(text) {
+            if (ws && ws.readyState === WebSocket.OPEN && text.trim()) {
+                const message = {
+                    type: "text",
+                    payload: text,
+                    meta: { source: "client_input" }
+                };
+                ws.send(JSON.stringify(message));
+                textInput.value = '';
+            }
+        }
+
+        function setupSpeechRecognition() {
+            if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                recognition = new SpeechRecognition();
+                recognition.continuous = true;
+                recognition.interimResults = false;
+                recognition.lang = 'en-US';
+
+                recognition.onresult = (event) => {
+                    for (let i = event.resultIndex; i < event.results.length; ++i) {
+                        if (event.results[i].isFinal) {
+                            const transcript = event.results[i][0].transcript;
+                            console.log("Recognized:", transcript);
+                            sendText(transcript);
+                        }
+                    }
+                };
+
+                recognition.onerror = (event) => {
+                    console.error("Speech recognition error", event.error);
+                };
+                
+                return true;
+            } else {
+                console.warn("Web Speech API not supported");
+                appendMessage("Browser STT not supported. Please type.", "agent");
+                return false;
+            }
+        }
+
+        function stopListening() {
+            if (recognition && isListening) {
+                recognition.stop();
+                isListening = false;
+                statusSpan.textContent = 'Processing...';
+                statusSpan.style.color = 'orange';
+                textInput.placeholder = 'Agent is thinking...';
+                textInput.disabled = true;
+            }
+        }
+
+        function startListening() {
+            if (recognition && !isListening) {
+                try {
+                    recognition.start();
+                    isListening = true;
+                    statusSpan.textContent = 'Listening...';
+                    statusSpan.style.color = 'green';
+                    textInput.placeholder = 'Type a message or speak...';
+                    textInput.disabled = false;
+                } catch (e) {
+                    console.error("Error restarting recognition", e);
+                }
+            }
+        }
+
+        startBtn.onclick = async () => {
+            ws = new WebSocket('ws://localhost:8000/ws/agent');
+            ws.binaryType = 'arraybuffer';
+
+            ws.onopen = async () => {
+                statusSpan.textContent = 'Connected';
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+                textInput.disabled = false;
+                sendBtn.disabled = false;
+
+                // Start Microphone Audio Stream (for future use / server analysis)
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    mediaRecorder.ondataavailable = (event) => {
+                        if (event.data.size > 0 && ws.readyState === WebSocket.OPEN) {
+                            ws.send(event.data);
+                        }
+                    };
+                    mediaRecorder.start(100); 
+                } catch (err) {
+                    console.error('Error accessing microphone:', err);
+                }
+
+                // Start Browser STT
+                if (setupSpeechRecognition()) {
+                    startListening();
+                }
+            };
+
+            ws.onmessage = async (event) => {
+                const data = event.data;
+
+                if (typeof data === 'string') {
+                    try {
+                        const frame = JSON.parse(data);
+                        
+                        if (frame.type === 'control') {
+                            if (frame.payload.command === 'stop_listening') {
+                                stopListening();
+                            } else if (frame.payload.command === 'start_listening') {
+                                startListening();
+                            }
+                        } else if (frame.type === 'text') {
+                            if (frame.meta && frame.meta.source === 'user') {
+                                appendMessage(`You: ${frame.payload}`, 'user');
+                            } else {
+                                // Accumulate agent tokens
+                                if (!currentAgentDiv) {
+                                    currentAgentDiv = document.createElement('div');
+                                    currentAgentDiv.className = 'agent';
+                                    chatDiv.appendChild(currentAgentDiv);
+                                }
+                                currentAgentDiv.textContent += frame.payload;
+                                chatDiv.scrollTop = chatDiv.scrollHeight;
+                            }
+                        } else if (frame.type === 'json' && frame.meta && frame.meta.type === 'visualization') {
+                            renderChart(frame.payload);
+                        }
+                    } catch (e) {
+                        console.error("Error parsing JSON frame", e);
+                    }
+                } else {
+                    await playAudio(data);
+                }
+            };
+
+            ws.onclose = () => {
+                statusSpan.textContent = 'Disconnected';
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                textInput.disabled = true;
+                sendBtn.disabled = true;
+                if (mediaRecorder) mediaRecorder.stop();
+                if (recognition) recognition.stop();
+            };
+        };
+
+        stopBtn.onclick = () => {
+            if (ws) ws.close();
+        };
+
+        sendBtn.onclick = () => {
+            sendText(textInput.value);
+        };
+
+        textInput.onkeypress = (e) => {
+            if (e.key === 'Enter') sendText(textInput.value);
+        };
+    </script>
+</body>
+</html>
