@@ -8,13 +8,17 @@ A real-time, local, multi-modal AI agent capable of voice interaction, tool use,
 *   **Local Intelligence**: Powered by **HuggingFaceTB/SmolLM-360M-Instruct**, running entirely locally for privacy and speed.
 *   **High-Quality Audio**: Uses **Microsoft Edge TTS** for natural-sounding voice output.
 *   **Multi-Modal Output**:
-    *   **Voice**: Spoken responses.
+    *   **Voice**: Spoken responses with improved stability and error recovery.
     *   **Text**: Streaming text chat.
     *   **Visuals**: Dynamic charts (e.g., Sales Data) and images generated on demand.
 *   **Smart Orchestration**:
     *   **Turn-Taking**: Automatically pauses listening while speaking to prevent interruptions.
     *   **Buffering**: Intelligently waits for you to finish your sentence (3-second buffer).
-    *   **Tools**: Equipped with tools for checking weather, generating sales charts, and creating image assets.
+    *   **Tools**: Equipped with tools for checking weather, generating charts, researching topics, and managing files.
+*   **Advanced Capabilities**:
+    *   **Research Agent**: Can search the web, open tabs, and scrape content to provide detailed analysis with citations.
+    *   **File System Control**: Create and delete folders via voice commands.
+    *   **Browser Control**: Open specific websites on demand.
 *   **Modern Frontend**: Clean web interface with real-time streaming, audio visualization, and mute controls.
 
 ## 🏗️ Architecture
@@ -26,11 +30,12 @@ The system uses an asynchronous Python backend (FastAPI) and a WebSocket-based f
     *   Sends text transcripts to the server via WebSocket.
     *   Renders streaming text and Chart.js visualizations.
     *   Plays back received audio chunks using the Web Audio API with a queuing system.
+    *   **Mute Toggle**: Allows disabling agent audio output.
 2.  **Server (Python)**:
     *   **Orchestrator**: Manages the flow of data.
     *   **SLM Service**: Runs the local LLM to generate responses and decide on tool calls.
-    *   **TTS Service**: Converts text responses to audio using `edge-tts`.
-    *   **Tool Registry**: Executes Python functions (Weather, Charts, etc.) requested by the LLM.
+    *   **TTS Service**: Converts text responses to audio using `edge-tts` with retry logic for reliability.
+    *   **Tool Registry**: Executes Python functions (Weather, Charts, Research, Files, etc.) requested by the LLM.
 
 ## 🚀 Getting Started
 
@@ -51,7 +56,7 @@ The system uses an asynchronous Python backend (FastAPI) and a WebSocket-based f
 2.  **Install Dependencies**:
     ```bash
     pip install -r requirements.txt
-    pip install torch transformers edge-tts
+    pip install torch transformers edge-tts duckduckgo-search requests beautifulsoup4
     ```
 
 ### Running the Agent
@@ -72,9 +77,10 @@ The system uses an asynchronous Python backend (FastAPI) and a WebSocket-based f
     *   Speak to the agent!
     *   *Try commands like:*
         *   "Hello, who are you?"
-        *   "What's the weather in London?"
+        *   "Research the history of artificial intelligence."
+        *   "Create a folder named 'Project Alpha'."
+        *   "Open google.com."
         *   "Show me the sales data for this month."
-        *   "Generate an image of a sunset."
 
 ## 📂 Project Structure
 

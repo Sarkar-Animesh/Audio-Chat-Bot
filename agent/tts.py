@@ -95,18 +95,26 @@ class EdgeTTSService(TTSService):
     async def _synthesize(self, text: str) -> AsyncGenerator[bytes, None]:
         """Synthesize a single text chunk/sentence using edge-tts."""
         logger.info(f"Synthesizing audio for: {text[:50]}...")
-        try:
-            communicate = edge_tts.Communicate(text, self.voice)
-            
-            # Accumulate all audio bytes for this sentence/chunk
-            # Browsers often fail to decode partial MP3 frames via decodeAudioData
-            full_audio = b""
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    full_audio += chunk["data"]
-            
-            if full_audio:
-                yield full_audio
+        
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                communicate = edge_tts.Communicate(text, self.voice)
+                
+                # Accumulate all audio bytes for this sentence/chunk
+                # Browsers often fail to decode partial MP3 frames via decodeAudioData
+                full_audio = b""
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        full_audio += chunk["data"]
+                
+                if full_audio:
+                    yield full_audio
+                return # Success, exit retry loop
 
-        except Exception as e:
-            logger.error(f"Synthesis failed for '{text}': {e}")
+            except Exception as e:
+                logger.warning(f"Synthesis attempt {attempt + 1}/{max_retries} failed for '{text[:20]}...': {e}")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(1 * (attempt + 1)) # Backoff: 1s, 2s
+                else:
+                    logger.error(f"All synthesis attempts failed for '{text}': {e}")

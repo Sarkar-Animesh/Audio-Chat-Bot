@@ -45,6 +45,7 @@
         let currentAgentDiv = null;
         let audioQueue = [];
         let isPlayingAudio = false;
+        let currentAudioSource = null;
 
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
@@ -53,6 +54,24 @@
         const textInput = document.getElementById('textInput');
         const sendBtn = document.getElementById('sendBtn');
         const muteAgentCheckbox = document.getElementById('muteAgent');
+
+        muteAgentCheckbox.addEventListener('change', () => {
+            if (muteAgentCheckbox.checked) {
+                // Stop current audio immediately
+                if (currentAudioSource) {
+                    try {
+                        currentAudioSource.stop();
+                    } catch (e) {
+                        // Ignore errors if already stopped
+                    }
+                    currentAudioSource = null;
+                }
+                // Clear the queue
+                audioQueue = [];
+                isPlayingAudio = false;
+                console.log("Audio muted and queue cleared.");
+            }
+        });
 
         function appendMessage(text, source) {
             const div = document.createElement('div');
@@ -82,6 +101,12 @@
         }
 
         async function processAudioQueue() {
+            if (muteAgentCheckbox.checked) {
+                audioQueue = [];
+                isPlayingAudio = false;
+                return;
+            }
+
             if (isPlayingAudio || audioQueue.length === 0) return;
             
             isPlayingAudio = true;
@@ -92,11 +117,13 @@
             try {
                 const audioBuffer = await audioContext.decodeAudioData(data);
                 const source = audioContext.createBufferSource();
+                currentAudioSource = source; // Store reference for muting
                 source.buffer = audioBuffer;
                 source.connect(audioContext.destination);
                 
                 source.onended = () => {
                     isPlayingAudio = false;
+                    currentAudioSource = null;
                     processAudioQueue();
                 };
 
@@ -104,6 +131,7 @@
             } catch (e) {
                 console.error("Error decoding audio", e);
                 isPlayingAudio = false;
+                currentAudioSource = null;
                 processAudioQueue();
             }
         }
